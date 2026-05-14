@@ -219,27 +219,42 @@ const SPONSORED_PROBE_JS = `
   function scan() {
     var hits = [];
     var seen = {};
-    var all = document.body ? document.body.querySelectorAll('span, div') : [];
-    var keywords = /^(sponsored|paid partnership|promoted|suggested for you|recommended for you|you may (also )?like|sponsored ·|sponsored •)$/i;
+    var all = document.body ? document.body.querySelectorAll('*') : [];
+    var totalLeaves = 0;
+    var leavesWithText = 0;
+    var sponsoredAnywhere = 0;
+    // Two passes: anything containing "sponsored" anywhere, and short labels.
     for (var i = 0; i < all.length; i++) {
       var el = all[i];
-      if (el.children.length > 0) continue;
-      var t = (el.textContent || '').trim();
-      if (!t || t.length > 40) continue;
-      if (!keywords.test(t)) continue;
-      // Walk up 10 ancestors and capture each
+      var t = (el.textContent || '').replace(/\\s+/g, ' ').trim();
+      if (!t) continue;
+      var tl = t.toLowerCase();
+      if (el.children.length === 0) {
+        totalLeaves++;
+        if (t) leavesWithText++;
+      }
+      // Match anything with "sponsored" or "promoted" anywhere in text.
+      // Cap text length so we only catch element-level matches not page-level.
+      if ((tl.indexOf('sponsored') === -1 && tl.indexOf('promoted') === -1)) continue;
+      if (t.length > 80) continue; // exclude big containers
+      sponsoredAnywhere++;
       var chain = [];
       var node = el;
       for (var d = 0; d < 10 && node; d++) {
         chain.push(describe(node));
         node = node.parentElement;
       }
-      var key = t.toLowerCase() + '|' + (chain[1] && chain[1].cid);
+      var key = tl.slice(0, 30) + '|' + (chain[1] && (chain[1].cid || chain[1].mc));
       if (seen[key]) continue;
       seen[key] = 1;
-      hits.push({label: t, chain: chain});
+      hits.push({label: t, tag: el.tagName, leaf: el.children.length === 0, chain: chain});
     }
-    post('SPONSORED', {url: location.href, n: hits.length, hits: hits.slice(0, 8)});
+    post('SPONSORED', {
+      url: location.href,
+      stats: {totalEls: all.length, leaves: totalLeaves, leavesWithText: leavesWithText, sponsoredAnywhere: sponsoredAnywhere},
+      n: hits.length,
+      hits: hits.slice(0, 10)
+    });
   }
   // Run after content loads; multiple delays since FB streams content in
   setTimeout(scan, 4000);
