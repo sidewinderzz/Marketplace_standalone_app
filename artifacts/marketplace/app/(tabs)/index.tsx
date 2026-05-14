@@ -79,6 +79,7 @@ true;
 // Facebook uses the WebBloks/WebLite framework — the nav lives inside
 // div.m.fixed-container.top (data-comp-id="30000") and is injected ~3-4 s
 // after initial load. The MutationObserver re-applies hiding on each DOM change.
+// Re-entrancy guard (_busy) + skip-if-already-hidden prevents infinite loops.
 const HIDE_NAV_JS = `
 (function() {
   var SELECTOR_CSS =
@@ -90,23 +91,26 @@ const HIDE_NAV_JS = `
     'nav[aria-label="Facebook"],' +
     '[aria-label="Facebook"][role="navigation"],' +
     '[data-testid="fbm_nav_bar"]';
+  var STYLE_CSS = SELECTOR_CSS + ' { display: none !important; }';
+  var _busy = false;
 
-  function injectStyle(css) {
-    var existing = document.getElementById('__mp_hide_nav__');
-    if (existing) { existing.textContent = css; return; }
+  function injectStyle() {
+    if (document.getElementById('__mp_hide_nav__')) return; // already present, never update
     var s = document.createElement('style');
     s.id = '__mp_hide_nav__';
-    s.textContent = css;
+    s.textContent = STYLE_CSS;
     (document.head || document.documentElement).appendChild(s);
   }
 
   // Structural fallback: find fixed/sticky bars near top with multiple
   // interactive children. Skips height check — WebBloks containers report
-  // height:0 even when populated (height is managed externally via JS).
+  // height:0 even when populated. Only hides elements not already hidden
+  // to avoid triggering another mutation round.
   function findAndHideNavByStructure() {
     var candidates = document.querySelectorAll('div, header, nav');
     for (var i = 0; i < candidates.length; i++) {
       var el = candidates[i];
+      if (el.style.display === 'none') continue; // already hidden, skip
       var cs = window.getComputedStyle(el);
       if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
       var top = parseInt(cs.top, 10);
@@ -119,8 +123,14 @@ const HIDE_NAV_JS = `
   }
 
   function applyAll() {
-    injectStyle(SELECTOR_CSS + ' { display: none !important; }');
-    findAndHideNavByStructure();
+    if (_busy) return;
+    _busy = true;
+    try {
+      injectStyle();
+      findAndHideNavByStructure();
+    } finally {
+      _busy = false;
+    }
   }
 
   applyAll();
