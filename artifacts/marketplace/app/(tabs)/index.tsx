@@ -20,27 +20,29 @@ const ANDROID_USER_AGENT =
   "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36";
 
 
-// Hides Facebook chrome around the Marketplace content for a distraction-free
-// experience. Three layers:
+// Hides Facebook chrome around the Marketplace content. Two layers:
 //
 // 1) hideNavChildren() — hides the Facebook icon-nav row inside the tablist
 //    (confirmed from Task #8 probe: div[role="tablist"].m contains both the
 //    nav row and the "Marketplace" header as children; we hide non-Marketplace
 //    children only).
 //
-// 2) hideOverlays() — hides any position:fixed / position:sticky element that
-//    isn't part of the Marketplace UI. Facebook's "Install the app", "Open in
-//    app", "Continue in app" interstitials and bottom-nav bar are all rendered
-//    as fixed/sticky overlays. The KEEP_TEXTS allowlist preserves any overlay
-//    that's part of Marketplace itself (search, filters, message composer).
+// 2) hideChromeByText() — hides small containers whose visible text matches
+//    a tightly-scoped kill regex (install nags, "open in app" interstitials,
+//    "see more on facebook" prompts, login/signup walls). The container must
+//    be small (≤6 children, ≤300 chars), the regex must match, and a KEEP_RX
+//    allowlist of Marketplace tokens vetoes the hide. Walks up at most 2
+//    ancestors so a banner is removed in full but never climbs into a section
+//    that contains real Marketplace content.
 //
-// 3) hideChromeByText() — hides containers whose text matches known Facebook
-//    chrome strings (install/login nags, "See more on Facebook", etc.) but
-//    only when the container is small (≤6 children) so we never hit a feed
-//    item or section that incidentally contains the keyword.
+// Intentionally NOT hiding bottom-anchored fixed elements blindly — those
+// surfaces include essential Marketplace CTAs (Send in messaging, Publish/
+// Next in the Sell flow). If a Facebook bottom nav surfaces in practice,
+// target it with a specific selector after observing its DOM.
 //
-// Re-entrancy guard (_busy) prevents the MutationObserver from looping when
-// our own style/display changes trigger further mutations.
+// MutationObserver coalesces bursts via requestAnimationFrame to avoid running
+// the full-document scan on every DOM change. Re-entrancy guard (_busy)
+// prevents our own style changes from triggering nested runs.
 const HIDE_NAV_JS = `
 (function() {
   var _busy = false;
@@ -75,32 +77,7 @@ const HIDE_NAV_JS = `
     }
   }
 
-  // Layer 2: Hide fixed/sticky elements anchored to the BOTTOM of the
-  // viewport (Facebook bottom nav, install banners, "open in app" bars).
-  // Narrow to edge-anchored to avoid hiding Marketplace's own sticky filter
-  // bar (which sits at the top of the scroller, not the viewport edge).
-  function hideEdgeOverlays() {
-    var vh = window.innerHeight;
-    var all = document.body ? document.body.querySelectorAll('*') : [];
-    for (var i = 0; i < all.length; i++) {
-      var el = all[i];
-      if (el.style.display === 'none') continue;
-      var cs = window.getComputedStyle(el);
-      if (cs.position !== 'fixed') continue; // sticky left alone — used by MP
-      var r = el.getBoundingClientRect();
-      if (r.width < 50 || r.height < 20) continue;
-      // Only target overlays anchored to the bottom of the viewport (within
-      // 8px) — that's where FB chrome lives. Marketplace modals / dialogs
-      // either fill the screen or float, neither of which qualifies.
-      var atBottom = Math.abs((r.top + r.height) - vh) <= 8;
-      if (!atBottom) continue;
-      var txt = lc(el).slice(0, 400);
-      if (KEEP_RX.test(txt)) continue;
-      el.style.setProperty('display', 'none', 'important');
-    }
-  }
-
-  // Layer 3: Hide small containers whose text matches a kill pattern (install
+  // Layer 2: Hide small containers whose text matches a kill pattern (install
   // nags, login walls). Limited walk-up (depth ≤2) so we don't climb into a
   // larger section that incidentally contains Marketplace content.
   function hideChromeByText() {
@@ -138,7 +115,6 @@ const HIDE_NAV_JS = `
     _busy = true;
     try {
       hideNavChildren();
-      hideEdgeOverlays();
       hideChromeByText();
     } finally { _busy = false; }
   }
