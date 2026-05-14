@@ -10,7 +10,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { WebView, WebViewNavigation } from "react-native-webview";
+import { WebView, WebViewNavigation, WebViewMessageEvent } from "react-native-webview";
 import { useFocusEffect } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 
@@ -19,11 +19,62 @@ const MARKETPLACE_URL = "https://www.facebook.com/marketplace";
 const ANDROID_USER_AGENT =
   "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36";
 
-// Injected into the WebView on every page load.
-// Strategy 1 (CSS): target known Facebook nav selectors.
-// Strategy 2 (JS): walk the DOM to find the sticky top bar containing
-//   multiple icon-only links — characteristic of Facebook's global nav.
-// Graceful degradation: if nothing matches, nothing breaks.
+// ─── DEBUG PROBE ──────────────────────────────────────────────────────────────
+// Scans the DOM 2 seconds after load (Facebook's SPA finishes rendering by then)
+// and posts back a JSON report of every fixed/sticky element near the top of
+// the page, plus the first 8 top-level children of <body>.
+// Remove this constant and the onMessage handler once selectors are confirmed.
+const DEBUG_PROBE_JS = `
+(function() {
+  function getAttrs(el) {
+    var out = { tag: el.tagName, id: el.id, className: el.className };
+    for (var i = 0; i < el.attributes.length; i++) {
+      var a = el.attributes[i];
+      out[a.name] = a.value;
+    }
+    var cs = window.getComputedStyle(el);
+    out._position = cs.position;
+    out._top = cs.top;
+    out._zIndex = cs.zIndex;
+    var r = el.getBoundingClientRect();
+    out._rect = { top: r.top, height: r.height, width: r.width };
+    out._childCount = el.children.length;
+    out._interactiveChildren = el.querySelectorAll('a,button,[role="button"]').length;
+    out._textSnippet = (el.textContent || '').trim().slice(0, 80);
+    return out;
+  }
+
+  function probe() {
+    var report = { fixedSticky: [], bodyTopChildren: [] };
+
+    // All fixed/sticky elements anywhere on page
+    var all = document.querySelectorAll('*');
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      var cs = window.getComputedStyle(el);
+      if (cs.position === 'fixed' || cs.position === 'sticky') {
+        report.fixedSticky.push(getAttrs(el));
+      }
+    }
+
+    // First 8 direct children of <body>
+    var body = document.body;
+    if (body) {
+      for (var j = 0; j < Math.min(body.children.length, 8); j++) {
+        report.bodyTopChildren.push(getAttrs(body.children[j]));
+      }
+    }
+
+    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'DOM_PROBE', report: report }));
+  }
+
+  // Delay to let Facebook's SPA finish rendering
+  setTimeout(probe, 2000);
+})();
+true;
+`;
+
+// Existing hide script — kept active alongside the probe
 const HIDE_NAV_JS = `
 (function() {
   var SELECTOR_CSS =
@@ -44,9 +95,6 @@ const HIDE_NAV_JS = `
     (document.head || document.documentElement).appendChild(s);
   }
 
-  // Walk top-level elements to find the sticky/fixed nav bar by structure:
-  // it sits at the top of the page, has fixed/sticky positioning, and contains
-  // multiple anchor or button children (the icon row).
   function findAndHideNavByStructure() {
     var candidates = document.querySelectorAll('div, header, nav');
     for (var i = 0; i < candidates.length; i++) {
@@ -57,10 +105,9 @@ const HIDE_NAV_JS = `
       var top = parseInt(style.top, 10);
       if (isNaN(top) || top > 10) continue;
       var rect = el.getBoundingClientRect();
-      if (rect.height > 80 || rect.height < 20) continue; // nav bars are ~48–60px tall
+      if (rect.height > 80 || rect.height < 20) continue;
       var links = el.querySelectorAll('a, button, [role="button"]');
-      if (links.length < 3) continue; // global nav has many icons
-      // Avoid hiding Marketplace-specific headers (they contain "Marketplace" text)
+      if (links.length < 3) continue;
       if (el.textContent.indexOf('Marketplace') !== -1) continue;
       el.style.setProperty('display', 'none', 'important');
     }
@@ -140,6 +187,24 @@ export default function MarketplaceScreen() {
     return false;
   };
 
+  const handleMessage = (event: WebViewMessageEvent) => {
+    try {
+      const msg = JSON.parse(event.nativeEvent.data);
+      if (msg.type === "DOM_PROBE") {
+        console.log("[DOM_PROBE] fixed/sticky elements:");
+        msg.report.fixedSticky.forEach((el: Record<string, unknown>, i: number) => {
+          console.log(`  [${i}]`, JSON.stringify(el));
+        });
+        console.log("[DOM_PROBE] body top children:");
+        msg.report.bodyTopChildren.forEach((el: Record<string, unknown>, i: number) => {
+          console.log(`  [${i}]`, JSON.stringify(el));
+        });
+      }
+    } catch {
+      console.log("[WebView message]", event.nativeEvent.data);
+    }
+  };
+
   const handleReload = () => {
     initialLoadDone.current = false;
     setHasError(false);
@@ -171,6 +236,7 @@ export default function MarketplaceScreen() {
         userAgent={Platform.OS === "android" ? ANDROID_USER_AGENT : undefined}
         onNavigationStateChange={handleNavigationStateChange}
         onShouldStartLoadWithRequest={handleShouldStartLoadWithRequest}
+        onMessage={handleMessage}
         onLoadStart={() => {
           if (!initialLoadDone.current) {
             setIsLoading(true);
@@ -201,7 +267,7 @@ export default function MarketplaceScreen() {
         mediaPlaybackRequiresUserAction={false}
         startInLoadingState={false}
         injectedJavaScriptBeforeContentLoaded={HIDE_NAV_JS}
-        injectedJavaScript={HIDE_NAV_JS}
+        injectedJavaScript={HIDE_NAV_JS + "\n" + DEBUG_PROBE_JS}
       />
       {isLoading && (
         <View style={[styles.loadingOverlay, { paddingTop: insets.top }]}>
