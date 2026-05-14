@@ -19,32 +19,61 @@ const MARKETPLACE_URL = "https://www.facebook.com/marketplace";
 const ANDROID_USER_AGENT =
   "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36";
 
-// Injected into the WebView after each page load.
-// Hides Facebook's global navigation bar and keeps it hidden across SPA re-renders.
-// Uses semantic/pagelet selectors that are more stable than Stylex class names.
-// Graceful degradation: if selectors stop matching after a Facebook update, nothing breaks.
+// Injected into the WebView on every page load.
+// Strategy 1 (CSS): target known Facebook nav selectors.
+// Strategy 2 (JS): walk the DOM to find the sticky top bar containing
+//   multiple icon-only links — characteristic of Facebook's global nav.
+// Graceful degradation: if nothing matches, nothing breaks.
 const HIDE_NAV_JS = `
 (function() {
-  var CSS = [
-    '[data-pagelet="MWHeader"]',
-    '[data-pagelet="MWHeaderRight"]',
-    '[data-testid="royal_blue_bar"]',
-    'nav[aria-label="Facebook"]'
-  ].join(',') + ' { display: none !important; height: 0 !important; overflow: hidden !important; }';
+  var SELECTOR_CSS =
+    '[data-pagelet="MWHeader"],' +
+    '[data-pagelet*="Header"],' +
+    '[data-testid="royal_blue_bar"],' +
+    'nav[aria-label="Facebook"],' +
+    '[aria-label="Facebook"][role="navigation"],' +
+    'div[aria-label="Facebook navigation"],' +
+    '[data-testid="fbm_nav_bar"]';
 
-  function ensureStyle() {
+  function injectStyle(css) {
     var existing = document.getElementById('__mp_hide_nav__');
-    if (!existing) {
-      var s = document.createElement('style');
-      s.id = '__mp_hide_nav__';
-      s.textContent = CSS;
-      (document.head || document.documentElement).appendChild(s);
+    if (existing) { existing.textContent = css; return; }
+    var s = document.createElement('style');
+    s.id = '__mp_hide_nav__';
+    s.textContent = css;
+    (document.head || document.documentElement).appendChild(s);
+  }
+
+  // Walk top-level elements to find the sticky/fixed nav bar by structure:
+  // it sits at the top of the page, has fixed/sticky positioning, and contains
+  // multiple anchor or button children (the icon row).
+  function findAndHideNavByStructure() {
+    var candidates = document.querySelectorAll('div, header, nav');
+    for (var i = 0; i < candidates.length; i++) {
+      var el = candidates[i];
+      var style = window.getComputedStyle(el);
+      var pos = style.position;
+      if (pos !== 'fixed' && pos !== 'sticky') continue;
+      var top = parseInt(style.top, 10);
+      if (isNaN(top) || top > 10) continue;
+      var rect = el.getBoundingClientRect();
+      if (rect.height > 80 || rect.height < 20) continue; // nav bars are ~48–60px tall
+      var links = el.querySelectorAll('a, button, [role="button"]');
+      if (links.length < 3) continue; // global nav has many icons
+      // Avoid hiding Marketplace-specific headers (they contain "Marketplace" text)
+      if (el.textContent.indexOf('Marketplace') !== -1) continue;
+      el.style.setProperty('display', 'none', 'important');
     }
   }
 
-  ensureStyle();
+  function applyAll() {
+    injectStyle(SELECTOR_CSS + ' { display: none !important; height: 0 !important; overflow: hidden !important; }');
+    findAndHideNavByStructure();
+  }
 
-  var observer = new MutationObserver(ensureStyle);
+  applyAll();
+
+  var observer = new MutationObserver(function() { applyAll(); });
   observer.observe(document.documentElement, { childList: true, subtree: true });
 })();
 true;
@@ -172,6 +201,7 @@ export default function MarketplaceScreen() {
         mediaPlaybackRequiresUserAction={false}
         startInLoadingState={false}
         injectedJavaScriptBeforeContentLoaded={HIDE_NAV_JS}
+        injectedJavaScript={HIDE_NAV_JS}
       />
       {isLoading && (
         <View style={[styles.loadingOverlay, { paddingTop: insets.top }]}>
