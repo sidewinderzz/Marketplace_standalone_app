@@ -123,11 +123,12 @@ const HIDE_NAV_JS = `
   // KEEP_RX veto on the card's text so we never hide an organic listing
   // that happens to live near the word "sponsored".
   //
-  // SPONSORED_LABEL_RX matches whole-string label variants only:
-  // "sponsored", "sponsored ·", "sponsored •". Substring match is
-  // deliberately avoided because real listings can mention "sponsored"
-  // in titles or descriptions.
-  var SPONSORED_LABEL_RX = /^sponsored(\\s*[·•])?$/;
+  // SPONSORED_LABEL_RX matches whole-string ad-badge label variants only.
+  // Confirmed from screenshot: Facebook labels paid Marketplace listings
+  // with the literal text "Ad" (small grey label under the brand name).
+  // Also covers "Sponsored" / "Promoted" with optional separator dot for
+  // historical/future format variants.
+  var SPONSORED_LABEL_RX = /^(ad|sponsored|promoted)(\\s*[·•])?$|^[·•]\\s*(ad|sponsored|promoted)$/;
 
   function hideSponsoredListings() {
     var leaves = document.body ? document.body.querySelectorAll('span, div') : [];
@@ -233,10 +234,14 @@ const SPONSORED_PROBE_JS = `
         totalLeaves++;
         if (t) leavesWithText++;
       }
-      // Match anything with "sponsored" or "promoted" anywhere in text.
-      // Cap text length so we only catch element-level matches not page-level.
-      if ((tl.indexOf('sponsored') === -1 && tl.indexOf('promoted') === -1)) continue;
-      if (t.length > 80) continue; // exclude big containers
+      // Match short ad-marker labels: "Ad", "Sponsored", "Promoted".
+      // "Ad" requires exact whole-string match (case-insensitive) since it's
+      // too short to safely substring-match.
+      var isAdLabel = (tl === 'ad' || tl === 'ad ·' || tl === 'ad •' || tl === '· ad' || tl === '• ad');
+      var isSponsored = tl.indexOf('sponsored') !== -1 || tl.indexOf('promoted') !== -1;
+      if (!isAdLabel && !isSponsored) continue;
+      if (!isAdLabel && t.length > 80) continue;
+      if (isAdLabel && el.children.length > 0) continue; // "Ad" must be leaf
       sponsoredAnywhere++;
       var chain = [];
       var node = el;
