@@ -19,6 +19,39 @@ const MARKETPLACE_URL = "https://www.facebook.com/marketplace";
 const ANDROID_USER_AGENT =
   "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36";
 
+// Injected into the WebView after each page load.
+// Hides Facebook's global navigation bar and keeps it hidden across SPA re-renders.
+// Uses semantic/pagelet selectors that are more stable than Stylex class names.
+// Graceful degradation: if selectors stop matching after a Facebook update, nothing breaks.
+const HIDE_NAV_JS = `
+(function() {
+  var CSS = [
+    '[data-pagelet="MWHeader"]',
+    '[data-pagelet="MWHeaderRight"]',
+    '[role="banner"]',
+    '[data-testid="royal_blue_bar"]',
+    'nav[aria-label="Facebook"]',
+    '#ssrb_root_start + div [role="navigation"]'
+  ].join(',') + ' { display: none !important; height: 0 !important; overflow: hidden !important; }';
+
+  function ensureStyle() {
+    var existing = document.getElementById('__mp_hide_nav__');
+    if (!existing) {
+      var s = document.createElement('style');
+      s.id = '__mp_hide_nav__';
+      s.textContent = CSS;
+      (document.head || document.documentElement).appendChild(s);
+    }
+  }
+
+  ensureStyle();
+
+  var observer = new MutationObserver(ensureStyle);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+})();
+true;
+`;
+
 const ALLOWED_HOSTS = [
   "facebook.com",
   "www.facebook.com",
@@ -140,6 +173,7 @@ export default function MarketplaceScreen() {
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         startInLoadingState={false}
+        injectedJavaScript={HIDE_NAV_JS}
       />
       {isLoading && (
         <View style={[styles.loadingOverlay, { paddingTop: insets.top }]}>
