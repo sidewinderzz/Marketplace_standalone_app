@@ -20,10 +20,9 @@ const ANDROID_USER_AGENT =
   "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36";
 
 // ─── DEBUG PROBE ──────────────────────────────────────────────────────────────
-// Scans the DOM 2 seconds after load (Facebook's SPA finishes rendering by then)
-// and posts back a JSON report of every fixed/sticky element near the top of
-// the page, plus the first 8 top-level children of <body>.
-// Remove this constant and the onMessage handler once selectors are confirmed.
+// Fires at 5 s (WebBloks finishes rendering after ~3-4 s on real devices).
+// Reports: all fixed/sticky elements + what's inside .m.fixed-container.top.
+// Remove once selectors are confirmed.
 const DEBUG_PROBE_JS = `
 (function() {
   function getAttrs(el) {
@@ -40,14 +39,14 @@ const DEBUG_PROBE_JS = `
     out._rect = { top: r.top, height: r.height, width: r.width };
     out._childCount = el.children.length;
     out._interactiveChildren = el.querySelectorAll('a,button,[role="button"]').length;
-    out._textSnippet = (el.textContent || '').trim().slice(0, 80);
+    out._textSnippet = (el.textContent || '').trim().slice(0, 120);
     return out;
   }
 
   function probe() {
-    var report = { fixedSticky: [], bodyTopChildren: [] };
+    var report = { fixedSticky: [], topContainerChildren: [], bodyChildCount: 0 };
 
-    // All fixed/sticky elements anywhere on page
+    // All fixed/sticky elements
     var all = document.querySelectorAll('*');
     for (var i = 0; i < all.length; i++) {
       var el = all[i];
@@ -57,33 +56,39 @@ const DEBUG_PROBE_JS = `
       }
     }
 
-    // First 8 direct children of <body>
-    var body = document.body;
-    if (body) {
-      for (var j = 0; j < Math.min(body.children.length, 8); j++) {
-        report.bodyTopChildren.push(getAttrs(body.children[j]));
+    // Specifically inspect children of the top fixed-container
+    var topContainer = document.querySelector('.m.fixed-container.top, [data-comp-id="30000"]');
+    if (topContainer) {
+      report.topContainerInfo = getAttrs(topContainer);
+      for (var j = 0; j < topContainer.children.length; j++) {
+        report.topContainerChildren.push(getAttrs(topContainer.children[j]));
       }
     }
 
+    report.bodyChildCount = document.body ? document.body.children.length : -1;
     window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'DOM_PROBE', report: report }));
   }
 
-  // Delay to let Facebook's SPA finish rendering
-  setTimeout(probe, 2000);
+  // 5 s — WebBloks framework finishes injecting nav after ~3–4 s
+  setTimeout(probe, 5000);
 })();
 true;
 `;
 
-// Existing hide script — kept active alongside the probe
+// Hides Facebook's global nav bar.
+// Facebook uses the WebBloks/WebLite framework — the nav lives inside
+// div.m.fixed-container.top (data-comp-id="30000") and is injected ~3-4 s
+// after initial load. The MutationObserver re-applies hiding on each DOM change.
 const HIDE_NAV_JS = `
 (function() {
   var SELECTOR_CSS =
+    'div.m.fixed-container.top,' +
+    '[data-comp-id="30000"],' +
     '[data-pagelet="MWHeader"],' +
     '[data-pagelet*="Header"],' +
     '[data-testid="royal_blue_bar"],' +
     'nav[aria-label="Facebook"],' +
     '[aria-label="Facebook"][role="navigation"],' +
-    'div[aria-label="Facebook navigation"],' +
     '[data-testid="fbm_nav_bar"]';
 
   function injectStyle(css) {
@@ -95,26 +100,26 @@ const HIDE_NAV_JS = `
     (document.head || document.documentElement).appendChild(s);
   }
 
+  // Structural fallback: find fixed/sticky bars near top with multiple
+  // interactive children. Skips height check — WebBloks containers report
+  // height:0 even when populated (height is managed externally via JS).
   function findAndHideNavByStructure() {
     var candidates = document.querySelectorAll('div, header, nav');
     for (var i = 0; i < candidates.length; i++) {
       var el = candidates[i];
-      var style = window.getComputedStyle(el);
-      var pos = style.position;
-      if (pos !== 'fixed' && pos !== 'sticky') continue;
-      var top = parseInt(style.top, 10);
+      var cs = window.getComputedStyle(el);
+      if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
+      var top = parseInt(cs.top, 10);
       if (isNaN(top) || top > 10) continue;
-      var rect = el.getBoundingClientRect();
-      if (rect.height > 80 || rect.height < 20) continue;
       var links = el.querySelectorAll('a, button, [role="button"]');
       if (links.length < 3) continue;
-      if (el.textContent.indexOf('Marketplace') !== -1) continue;
+      if ((el.textContent || '').indexOf('Marketplace') !== -1) continue;
       el.style.setProperty('display', 'none', 'important');
     }
   }
 
   function applyAll() {
-    injectStyle(SELECTOR_CSS + ' { display: none !important; height: 0 !important; overflow: hidden !important; }');
+    injectStyle(SELECTOR_CSS + ' { display: none !important; }');
     findAndHideNavByStructure();
   }
 
