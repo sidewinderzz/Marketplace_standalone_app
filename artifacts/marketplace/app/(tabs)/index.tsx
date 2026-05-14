@@ -10,7 +10,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { WebView, WebViewNavigation, WebViewMessageEvent } from "react-native-webview";
+import { WebView, WebViewNavigation } from "react-native-webview";
 import { useFocusEffect } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 
@@ -191,91 +191,6 @@ const HIDE_NAV_JS = `
 true;
 `;
 
-// TEMPORARY DEBUG PROBE — captures the DOM structure around sponsored markers
-// so we can identify the stable selectors Facebook uses on your device.
-// Posts findings via window.ReactNativeWebView.postMessage; the React Native
-// onMessage handler logs them to the Expo console. Remove after analysis.
-const SPONSORED_PROBE_JS = `
-(function() {
-  function post(tag, data) {
-    try { window.ReactNativeWebView.postMessage(JSON.stringify({tag: tag, data: data})); } catch(e) {}
-  }
-  function describe(el) {
-    if (!el) return null;
-    var r = el.getBoundingClientRect();
-    return {
-      tag: el.tagName,
-      role: el.getAttribute('role'),
-      mc: el.getAttribute('data-mcomponent'),
-      cid: el.getAttribute('data-comp-id'),
-      dt: el.getAttribute('data-type'),
-      cls: (el.getAttribute('class') || '').slice(0, 100),
-      id: el.id || null,
-      w: Math.round(r.width),
-      h: Math.round(r.height),
-      childN: el.children.length,
-      txt: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80)
-    };
-  }
-  function scan() {
-    var hits = [];
-    var seen = {};
-    var all = document.body ? document.body.querySelectorAll('*') : [];
-    var totalLeaves = 0;
-    var leavesWithText = 0;
-    var sponsoredAnywhere = 0;
-    // Two passes: anything containing "sponsored" anywhere, and short labels.
-    for (var i = 0; i < all.length; i++) {
-      var el = all[i];
-      var t = (el.textContent || '').replace(/\\s+/g, ' ').trim();
-      if (!t) continue;
-      var tl = t.toLowerCase();
-      if (el.children.length === 0) {
-        totalLeaves++;
-        if (t) leavesWithText++;
-      }
-      // Match short ad-marker labels: "Ad", "Sponsored", "Promoted".
-      // "Ad" requires exact whole-string match (case-insensitive) since it's
-      // too short to safely substring-match.
-      var isAdLabel = (tl === 'ad' || tl === 'ad ·' || tl === 'ad •' || tl === '· ad' || tl === '• ad');
-      var isSponsored = tl.indexOf('sponsored') !== -1 || tl.indexOf('promoted') !== -1;
-      if (!isAdLabel && !isSponsored) continue;
-      if (!isAdLabel && t.length > 80) continue;
-      if (isAdLabel && el.children.length > 0) continue; // "Ad" must be leaf
-      sponsoredAnywhere++;
-      var chain = [];
-      var node = el;
-      for (var d = 0; d < 10 && node; d++) {
-        chain.push(describe(node));
-        node = node.parentElement;
-      }
-      var key = tl.slice(0, 30) + '|' + (chain[1] && (chain[1].cid || chain[1].mc));
-      if (seen[key]) continue;
-      seen[key] = 1;
-      hits.push({label: t, tag: el.tagName, leaf: el.children.length === 0, chain: chain});
-    }
-    post('SPONSORED', {
-      url: location.href,
-      stats: {totalEls: all.length, leaves: totalLeaves, leavesWithText: leavesWithText, sponsoredAnywhere: sponsoredAnywhere},
-      n: hits.length,
-      hits: hits.slice(0, 10)
-    });
-  }
-  // Run after content loads; periodic + on-scroll so we catch ads loaded
-  // after the initial render as the user scrolls into the feed.
-  setTimeout(scan, 4000);
-  setInterval(scan, 5000);
-  var lastScrollScan = 0;
-  window.addEventListener('scroll', function() {
-    var now = Date.now();
-    if (now - lastScrollScan < 1500) return;
-    lastScrollScan = now;
-    setTimeout(scan, 800);
-  }, true);
-})();
-true;
-`;
-
 const ALLOWED_HOSTS = [
   "facebook.com",
   "www.facebook.com",
@@ -327,11 +242,6 @@ export default function MarketplaceScreen() {
 
   const handleNavigationStateChange = (navState: WebViewNavigation) => {
     setCanGoBack(navState.canGoBack);
-  };
-
-  const handleMessage = (event: WebViewMessageEvent) => {
-    // TEMPORARY: log probe data to Expo console for analysis.
-    console.log("[PROBE]", event.nativeEvent.data);
   };
 
   const handleShouldStartLoadWithRequest = (request: WebViewNavigation): boolean => {
@@ -403,8 +313,7 @@ export default function MarketplaceScreen() {
         mediaPlaybackRequiresUserAction={false}
         startInLoadingState={false}
         injectedJavaScriptBeforeContentLoaded={HIDE_NAV_JS}
-        injectedJavaScript={HIDE_NAV_JS + SPONSORED_PROBE_JS}
-        onMessage={handleMessage}
+        injectedJavaScript={HIDE_NAV_JS}
       />
       {isLoading && (
         <View style={[styles.loadingOverlay, { paddingTop: insets.top }]}>
