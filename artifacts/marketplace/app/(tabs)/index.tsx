@@ -10,7 +10,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { WebView, WebViewNavigation, ShouldStartLoadRequest } from "react-native-webview";
+import { WebView, WebViewNavigation } from "react-native-webview";
 import { useFocusEffect } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 
@@ -71,7 +71,7 @@ export default function MarketplaceScreen() {
     setCanGoBack(navState.canGoBack);
   };
 
-  const handleShouldStartLoadWithRequest = (request: ShouldStartLoadRequest): boolean => {
+  const handleShouldStartLoadWithRequest = (request: WebViewNavigation): boolean => {
     const { url } = request;
     if (!url || url === "about:blank") return true;
     if (isAllowedHost(url)) return true;
