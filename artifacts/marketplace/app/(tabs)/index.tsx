@@ -44,6 +44,7 @@ function isAllowedHost(url: string): boolean {
 
 export default function MarketplaceScreen() {
   const webViewRef = useRef<WebView>(null);
+  const initialLoadDone = useRef(false);
   const [canGoBack, setCanGoBack] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
@@ -80,6 +81,7 @@ export default function MarketplaceScreen() {
   };
 
   const handleReload = () => {
+    initialLoadDone.current = false;
     setHasError(false);
     setIsLoading(true);
     webViewRef.current?.reload();
@@ -110,10 +112,15 @@ export default function MarketplaceScreen() {
         onNavigationStateChange={handleNavigationStateChange}
         onShouldStartLoadWithRequest={handleShouldStartLoadWithRequest}
         onLoadStart={() => {
-          setIsLoading(true);
+          if (!initialLoadDone.current) {
+            setIsLoading(true);
+          }
           setHasError(false);
         }}
-        onLoadEnd={() => setIsLoading(false)}
+        onLoadEnd={() => {
+          initialLoadDone.current = true;
+          setIsLoading(false);
+        }}
         onError={() => {
           setIsLoading(false);
           setHasError(true);
