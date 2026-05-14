@@ -256,10 +256,17 @@ const SPONSORED_PROBE_JS = `
       hits: hits.slice(0, 10)
     });
   }
-  // Run after content loads; multiple delays since FB streams content in
+  // Run after content loads; periodic + on-scroll so we catch ads loaded
+  // after the initial render as the user scrolls into the feed.
   setTimeout(scan, 4000);
-  setTimeout(scan, 9000);
-  setTimeout(scan, 15000);
+  setInterval(scan, 5000);
+  var lastScrollScan = 0;
+  window.addEventListener('scroll', function() {
+    var now = Date.now();
+    if (now - lastScrollScan < 1500) return;
+    lastScrollScan = now;
+    setTimeout(scan, 800);
+  }, true);
 })();
 true;
 `;
