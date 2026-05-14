@@ -101,7 +101,7 @@ export default function MarketplaceScreen() {
   }
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { paddingTop: insets.top }]}>
       <WebView
         ref={webViewRef}
         source={{ uri: MARKETPLACE_URL }}
