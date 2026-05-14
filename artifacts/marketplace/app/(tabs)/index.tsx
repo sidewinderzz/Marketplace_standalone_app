@@ -1,0 +1,159 @@
+import React, { useRef, useState, useCallback } from "react";
+import {
+  ActivityIndicator,
+  BackHandler,
+  Platform,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { WebView, WebViewNavigation } from "react-native-webview";
+import { useFocusEffect } from "expo-router";
+import { Feather } from "@expo/vector-icons";
+
+const MARKETPLACE_URL = "https://www.facebook.com/marketplace";
+
+const ANDROID_USER_AGENT =
+  "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36";
+
+export default function MarketplaceScreen() {
+  const webViewRef = useRef<WebView>(null);
+  const [canGoBack, setCanGoBack] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [hasError, setHasError] = useState(false);
+  const insets = useSafeAreaInsets();
+
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== "android") return;
+      const onBackPress = () => {
+        if (canGoBack && webViewRef.current) {
+          webViewRef.current.goBack();
+          return true;
+        }
+        return false;
+      };
+      const subscription = BackHandler.addEventListener(
+        "hardwareBackPress",
+        onBackPress
+      );
+      return () => subscription.remove();
+    }, [canGoBack])
+  );
+
+  const handleNavigationStateChange = (navState: WebViewNavigation) => {
+    setCanGoBack(navState.canGoBack);
+  };
+
+  const handleReload = () => {
+    setHasError(false);
+    setIsLoading(true);
+    webViewRef.current?.reload();
+  };
+
+  if (hasError) {
+    return (
+      <View style={[styles.errorContainer, { paddingTop: insets.top }]}>
+        <Feather name="wifi-off" size={48} color="#8a8a8a" />
+        <Text style={styles.errorTitle}>Can't connect</Text>
+        <Text style={styles.errorText}>
+          Check your internet connection and try again.
+        </Text>
+        <TouchableOpacity style={styles.retryButton} onPress={handleReload}>
+          <Text style={styles.retryButtonText}>Try Again</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      <WebView
+        ref={webViewRef}
+        source={{ uri: MARKETPLACE_URL }}
+        style={styles.webview}
+        userAgent={Platform.OS === "android" ? ANDROID_USER_AGENT : undefined}
+        onNavigationStateChange={handleNavigationStateChange}
+        onLoadStart={() => {
+          setIsLoading(true);
+          setHasError(false);
+        }}
+        onLoadEnd={() => setIsLoading(false)}
+        onError={() => {
+          setIsLoading(false);
+          setHasError(true);
+        }}
+        onHttpError={(syntheticEvent) => {
+          const { nativeEvent } = syntheticEvent;
+          if (nativeEvent.statusCode >= 500) {
+            setIsLoading(false);
+            setHasError(true);
+          }
+        }}
+        javaScriptEnabled
+        domStorageEnabled
+        allowsBackForwardNavigationGestures
+        sharedCookiesEnabled
+        thirdPartyCookiesEnabled
+        allowsInlineMediaPlayback
+        mediaPlaybackRequiresUserAction={false}
+        startInLoadingState={false}
+      />
+      {isLoading && (
+        <View style={[styles.loadingOverlay, { paddingTop: insets.top }]}>
+          <ActivityIndicator size="large" color="#1877F2" />
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: "#ffffff",
+  },
+  webview: {
+    flex: 1,
+  },
+  loadingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "#ffffff",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  errorContainer: {
+    flex: 1,
+    backgroundColor: "#ffffff",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 32,
+    gap: 12,
+  },
+  errorTitle: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: "#0a0a0a",
+    marginTop: 8,
+  },
+  errorText: {
+    fontSize: 15,
+    color: "#737373",
+    textAlign: "center",
+    lineHeight: 22,
+  },
+  retryButton: {
+    marginTop: 12,
+    backgroundColor: "#1877F2",
+    paddingHorizontal: 28,
+    paddingVertical: 12,
+    borderRadius: 8,
+  },
+  retryButtonText: {
+    color: "#ffffff",
+    fontWeight: "600",
+    fontSize: 15,
+  },
+});
