@@ -20,7 +20,7 @@ const ANDROID_USER_AGENT =
   "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36";
 
 
-// Hides Facebook chrome around the Marketplace content. Two layers:
+// Hides Facebook chrome around the Marketplace content. Three layers:
 //
 // 1) hideNavChildren() — hides the Facebook icon-nav row inside the tablist
 //    (confirmed from Task #8 probe: div[role="tablist"].m contains both the
@@ -34,6 +34,13 @@ const ANDROID_USER_AGENT =
 //    allowlist of Marketplace tokens vetoes the hide. Walks up at most 2
 //    ancestors so a banner is removed in full but never climbs into a section
 //    that contains real Marketplace content.
+//
+// 3) hideSponsoredListings() — finds leaf-text elements containing "Sponsored"
+//    (case-insensitive), walks up to the nearest clickable card ancestor (an
+//    anchor, role="link"/button, or a WebBloks card container) and hides it.
+//    Walk-up bounded to depth 8 so we never climb to a feed section. Only
+//    matches "Sponsored" (not "Suggested") to avoid hiding legitimate
+//    "Suggested searches" or related-listing sections.
 //
 // Intentionally NOT hiding bottom-anchored fixed elements blindly — those
 // surfaces include essential Marketplace CTAs (Send in messaging, Publish/
@@ -110,12 +117,46 @@ const HIDE_NAV_JS = `
     }
   }
 
+  // Layer 3: Hide sponsored listing cards in the feed. Find leaf text
+  // elements that exactly contain "Sponsored", walk up to the enclosing
+  // card (anchor, role=link/button, or sized WebBloks container), hide it.
+  function hideSponsoredListings() {
+    var leaves = document.body ? document.body.querySelectorAll('span, div') : [];
+    for (var i = 0; i < leaves.length; i++) {
+      var el = leaves[i];
+      if (el.children.length > 0) continue; // leaf only
+      var t = (el.textContent || '').trim().toLowerCase();
+      if (t !== 'sponsored' && t !== 'sponsored ·' && t.indexOf('sponsored') === -1) continue;
+      if (t.length > 30) continue; // exclude paragraphs that mention sponsored
+      // Walk up to find the card boundary.
+      var node = el;
+      var card = null;
+      for (var d = 0; d < 8 && node && node !== document.body; d++) {
+        var n = node;
+        // Card heuristics, in priority order:
+        if (n.tagName === 'A') { card = n; break; }
+        var role = n.getAttribute && n.getAttribute('role');
+        if (role === 'link' || role === 'button' || role === 'article') { card = n; break; }
+        // WebBloks container with substantial size = listing card
+        if (n.getAttribute && n.getAttribute('data-mcomponent')) {
+          var r = n.getBoundingClientRect();
+          if (r.width >= 120 && r.height >= 120) { card = n; break; }
+        }
+        node = n.parentElement;
+      }
+      if (!card) continue;
+      if (card.style.display === 'none') continue;
+      card.style.setProperty('display', 'none', 'important');
+    }
+  }
+
   function runAll() {
     if (_busy) return;
     _busy = true;
     try {
       hideNavChildren();
       hideChromeByText();
+      hideSponsoredListings();
     } finally { _busy = false; }
   }
 
