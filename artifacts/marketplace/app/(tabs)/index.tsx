@@ -20,8 +20,9 @@ const ANDROID_USER_AGENT =
   "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36";
 
 // ─── DEBUG PROBE ──────────────────────────────────────────────────────────────
-// Fires at 5 s (WebBloks finishes rendering after ~3-4 s on real devices).
-// Reports: all fixed/sticky elements + what's inside .m.fixed-container.top.
+// Waits for the loading screen to clear, then scans every element that is
+// visually within the top 200px of the viewport (by getBoundingClientRect).
+// This catches the nav bar regardless of its CSS positioning.
 // Remove once selectors are confirmed.
 const DEBUG_PROBE_JS = `
 (function() {
@@ -33,44 +34,46 @@ const DEBUG_PROBE_JS = `
     }
     var cs = window.getComputedStyle(el);
     out._position = cs.position;
-    out._top = cs.top;
-    out._zIndex = cs.zIndex;
+    out._display = cs.display;
     var r = el.getBoundingClientRect();
-    out._rect = { top: r.top, height: r.height, width: r.width };
-    out._childCount = el.children.length;
+    out._rect = { top: Math.round(r.top), height: Math.round(r.height), width: Math.round(r.width) };
     out._interactiveChildren = el.querySelectorAll('a,button,[role="button"]').length;
-    out._textSnippet = (el.textContent || '').trim().slice(0, 120);
+    out._textSnippet = (el.textContent || '').replace(/\\s+/g,' ').trim().slice(0, 100);
     return out;
   }
 
   function probe() {
-    var report = { fixedSticky: [], topContainerChildren: [], bodyChildCount: 0 };
-
-    // All fixed/sticky elements
-    var all = document.querySelectorAll('*');
+    var report = { topElements: [] };
+    var all = document.querySelectorAll('div, header, nav, section');
     for (var i = 0; i < all.length; i++) {
       var el = all[i];
-      var cs = window.getComputedStyle(el);
-      if (cs.position === 'fixed' || cs.position === 'sticky') {
-        report.fixedSticky.push(getAttrs(el));
+      var r = el.getBoundingClientRect();
+      // Visible, sits in the top 200px, has meaningful height, and has interactive children
+      if (r.top >= 0 && r.top < 200 && r.height > 10 && r.width > 100) {
+        var info = getAttrs(el);
+        if (info._interactiveChildren > 0) {
+          report.topElements.push(info);
+        }
       }
     }
-
-    // Specifically inspect children of the top fixed-container
-    var topContainer = document.querySelector('.m.fixed-container.top, [data-comp-id="30000"]');
-    if (topContainer) {
-      report.topContainerInfo = getAttrs(topContainer);
-      for (var j = 0; j < topContainer.children.length; j++) {
-        report.topContainerChildren.push(getAttrs(topContainer.children[j]));
-      }
-    }
-
-    report.bodyChildCount = document.body ? document.body.children.length : -1;
     window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'DOM_PROBE', report: report }));
   }
 
-  // 5 s — WebBloks framework finishes injecting nav after ~3–4 s
-  setTimeout(probe, 5000);
+  // Poll until the loading screen is gone, then fire
+  function waitAndProbe() {
+    var loadingScreen = document.querySelector('.loading-screen, .loading-overlay');
+    var cs = loadingScreen ? window.getComputedStyle(loadingScreen) : null;
+    var loadingVisible = loadingScreen && cs && cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0';
+    if (loadingVisible) {
+      setTimeout(waitAndProbe, 1000);
+    } else {
+      // Give SPA a moment to finish rendering after loading screen clears
+      setTimeout(probe, 1500);
+    }
+  }
+
+  // Start polling after 4 s (loading screen is usually gone by then)
+  setTimeout(waitAndProbe, 4000);
 })();
 true;
 `;
@@ -102,22 +105,21 @@ const HIDE_NAV_JS = `
     (document.head || document.documentElement).appendChild(s);
   }
 
-  // Structural fallback: find fixed/sticky bars near top with multiple
-  // interactive children. Skips height check — WebBloks containers report
-  // height:0 even when populated. Only hides elements not already hidden
-  // to avoid triggering another mutation round.
+  // Structural fallback: scan elements that are visually in the top 120px
+  // of the viewport. Works regardless of CSS position value — Facebook's
+  // WebBloks nav is not fixed/sticky, it's just rendered at the top.
   function findAndHideNavByStructure() {
     var candidates = document.querySelectorAll('div, header, nav');
     for (var i = 0; i < candidates.length; i++) {
       var el = candidates[i];
       if (el.style.display === 'none') continue; // already hidden, skip
-      var cs = window.getComputedStyle(el);
-      if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
-      var top = parseInt(cs.top, 10);
-      if (isNaN(top) || top > 10) continue;
+      var r = el.getBoundingClientRect();
+      if (r.top < 0 || r.top > 120) continue;   // must be in top 120px
+      if (r.height < 15 || r.width < 100) continue;
       var links = el.querySelectorAll('a, button, [role="button"]');
       if (links.length < 3) continue;
-      if ((el.textContent || '').indexOf('Marketplace') !== -1) continue;
+      var txt = (el.textContent || '').replace(/\s+/g, ' ');
+      if (txt.indexOf('Marketplace') !== -1) continue;
       el.style.setProperty('display', 'none', 'important');
     }
   }
