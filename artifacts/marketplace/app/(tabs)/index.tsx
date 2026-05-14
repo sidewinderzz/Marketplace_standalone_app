@@ -38,13 +38,30 @@ const HIDE_NAV_JS = `
   var _busy = false;
 
   function hideNavChildren() {
-    var tl = document.querySelector('[role="tablist"]');
+    // Narrow to div[role="tablist"].m — confirmed class from probe; avoids
+    // matching any other tablist that might appear elsewhere on the page.
+    var tl = document.querySelector('div[role="tablist"].m');
     if (!tl) return;
+
+    // Safety: only act when the tablist is at the very top of the viewport.
+    // If Facebook ever moves it, this guard prevents hiding wrong content.
+    var tlRect = tl.getBoundingClientRect();
+    if (tlRect.top > 60) return;
+
     for (var i = 0; i < tl.children.length; i++) {
       var child = tl.children[i];
       if (child.style.display === 'none') continue; // already hidden
+
+      // Primary keep-rule: child contains "Marketplace" text (English).
       var txt = (child.textContent || '').replace(/\\s+/g, ' ');
-      if (txt.indexOf('Marketplace') !== -1) continue; // keep Marketplace header
+      if (txt.indexOf('Marketplace') !== -1) continue;
+
+      // Structural keep-rule (locale fallback): child's top edge is more than
+      // 50px below the tablist top — that matches the Marketplace header row
+      // confirmed at ~50px offset regardless of locale.
+      var cRect = child.getBoundingClientRect();
+      if (cRect.top - tlRect.top > 50) continue;
+
       child.style.setProperty('display', 'none', 'important');
     }
   }
