@@ -28,10 +28,8 @@ const HIDE_NAV_JS = `
   var CSS = [
     '[data-pagelet="MWHeader"]',
     '[data-pagelet="MWHeaderRight"]',
-    '[role="banner"]',
     '[data-testid="royal_blue_bar"]',
-    'nav[aria-label="Facebook"]',
-    '#ssrb_root_start + div [role="navigation"]'
+    'nav[aria-label="Facebook"]'
   ].join(',') + ' { display: none !important; height: 0 !important; overflow: hidden !important; }';
 
   function ensureStyle() {
@@ -173,7 +171,7 @@ export default function MarketplaceScreen() {
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         startInLoadingState={false}
-        injectedJavaScript={HIDE_NAV_JS}
+        injectedJavaScriptBeforeContentLoaded={HIDE_NAV_JS}
       />
       {isLoading && (
         <View style={[styles.loadingOverlay, { paddingTop: insets.top }]}>
