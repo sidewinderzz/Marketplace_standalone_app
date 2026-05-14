@@ -117,35 +117,46 @@ const HIDE_NAV_JS = `
     }
   }
 
-  // Layer 3: Hide sponsored listing cards in the feed. Find leaf text
-  // elements that exactly contain "Sponsored", walk up to the enclosing
-  // card (anchor, role=link/button, or sized WebBloks container), hide it.
+  // Layer 3: Hide sponsored listing cards in the feed. Find leaf elements
+  // whose ENTIRE trimmed text is exactly the "Sponsored" badge label, walk
+  // up to the enclosing card boundary, then hide it — but only after a
+  // KEEP_RX veto on the card's text so we never hide an organic listing
+  // that happens to live near the word "sponsored".
+  //
+  // SPONSORED_LABEL_RX matches whole-string label variants only:
+  // "sponsored", "sponsored ·", "sponsored •". Substring match is
+  // deliberately avoided because real listings can mention "sponsored"
+  // in titles or descriptions.
+  var SPONSORED_LABEL_RX = /^sponsored(\\s*[·•])?$/;
+
   function hideSponsoredListings() {
     var leaves = document.body ? document.body.querySelectorAll('span, div') : [];
     for (var i = 0; i < leaves.length; i++) {
       var el = leaves[i];
       if (el.children.length > 0) continue; // leaf only
       var t = (el.textContent || '').trim().toLowerCase();
-      if (t !== 'sponsored' && t !== 'sponsored ·' && t.indexOf('sponsored') === -1) continue;
-      if (t.length > 30) continue; // exclude paragraphs that mention sponsored
+      if (!SPONSORED_LABEL_RX.test(t)) continue;
       // Walk up to find the card boundary.
-      var node = el;
+      var node = el.parentElement;
       var card = null;
       for (var d = 0; d < 8 && node && node !== document.body; d++) {
-        var n = node;
-        // Card heuristics, in priority order:
-        if (n.tagName === 'A') { card = n; break; }
-        var role = n.getAttribute && n.getAttribute('role');
-        if (role === 'link' || role === 'button' || role === 'article') { card = n; break; }
-        // WebBloks container with substantial size = listing card
-        if (n.getAttribute && n.getAttribute('data-mcomponent')) {
-          var r = n.getBoundingClientRect();
-          if (r.width >= 120 && r.height >= 120) { card = n; break; }
+        if (node.tagName === 'A') { card = node; break; }
+        var role = node.getAttribute && node.getAttribute('role');
+        if (role === 'link' || role === 'button' || role === 'article') { card = node; break; }
+        if (node.getAttribute && node.getAttribute('data-mcomponent')) {
+          var r = node.getBoundingClientRect();
+          if (r.width >= 120 && r.height >= 120) { card = node; break; }
         }
-        node = n.parentElement;
+        node = node.parentElement;
       }
       if (!card) continue;
       if (card.style.display === 'none') continue;
+      // KEEP_RX veto: if the candidate card text matches Marketplace UI
+      // tokens (search/filter/composer/etc.), skip — this protects against
+      // hiding a search-suggestion card or filter sheet that incidentally
+      // contains a "Sponsored" badge somewhere inside it.
+      var cardText = lc(card);
+      if (KEEP_RX.test(cardText) && cardText.length > 50) continue;
       card.style.setProperty('display', 'none', 'important');
     }
   }
