@@ -10,7 +10,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { WebView, WebViewNavigation } from "react-native-webview";
+import { WebView, WebViewNavigation, WebViewMessageEvent } from "react-native-webview";
 import { useFocusEffect } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 
@@ -190,6 +190,65 @@ const HIDE_NAV_JS = `
 true;
 `;
 
+// TEMPORARY DEBUG PROBE — captures the DOM structure around sponsored markers
+// so we can identify the stable selectors Facebook uses on your device.
+// Posts findings via window.ReactNativeWebView.postMessage; the React Native
+// onMessage handler logs them to the Expo console. Remove after analysis.
+const SPONSORED_PROBE_JS = `
+(function() {
+  function post(tag, data) {
+    try { window.ReactNativeWebView.postMessage(JSON.stringify({tag: tag, data: data})); } catch(e) {}
+  }
+  function describe(el) {
+    if (!el) return null;
+    var r = el.getBoundingClientRect();
+    return {
+      tag: el.tagName,
+      role: el.getAttribute('role'),
+      mc: el.getAttribute('data-mcomponent'),
+      cid: el.getAttribute('data-comp-id'),
+      dt: el.getAttribute('data-type'),
+      cls: (el.getAttribute('class') || '').slice(0, 100),
+      id: el.id || null,
+      w: Math.round(r.width),
+      h: Math.round(r.height),
+      childN: el.children.length,
+      txt: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80)
+    };
+  }
+  function scan() {
+    var hits = [];
+    var seen = {};
+    var all = document.body ? document.body.querySelectorAll('span, div') : [];
+    var keywords = /^(sponsored|paid partnership|promoted|suggested for you|recommended for you|you may (also )?like|sponsored ·|sponsored •)$/i;
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (el.children.length > 0) continue;
+      var t = (el.textContent || '').trim();
+      if (!t || t.length > 40) continue;
+      if (!keywords.test(t)) continue;
+      // Walk up 10 ancestors and capture each
+      var chain = [];
+      var node = el;
+      for (var d = 0; d < 10 && node; d++) {
+        chain.push(describe(node));
+        node = node.parentElement;
+      }
+      var key = t.toLowerCase() + '|' + (chain[1] && chain[1].cid);
+      if (seen[key]) continue;
+      seen[key] = 1;
+      hits.push({label: t, chain: chain});
+    }
+    post('SPONSORED', {url: location.href, n: hits.length, hits: hits.slice(0, 8)});
+  }
+  // Run after content loads; multiple delays since FB streams content in
+  setTimeout(scan, 4000);
+  setTimeout(scan, 9000);
+  setTimeout(scan, 15000);
+})();
+true;
+`;
+
 const ALLOWED_HOSTS = [
   "facebook.com",
   "www.facebook.com",
@@ -241,6 +300,11 @@ export default function MarketplaceScreen() {
 
   const handleNavigationStateChange = (navState: WebViewNavigation) => {
     setCanGoBack(navState.canGoBack);
+  };
+
+  const handleMessage = (event: WebViewMessageEvent) => {
+    // TEMPORARY: log probe data to Expo console for analysis.
+    console.log("[PROBE]", event.nativeEvent.data);
   };
 
   const handleShouldStartLoadWithRequest = (request: WebViewNavigation): boolean => {
@@ -312,7 +376,8 @@ export default function MarketplaceScreen() {
         mediaPlaybackRequiresUserAction={false}
         startInLoadingState={false}
         injectedJavaScriptBeforeContentLoaded={HIDE_NAV_JS}
-        injectedJavaScript={HIDE_NAV_JS}
+        injectedJavaScript={HIDE_NAV_JS + SPONSORED_PROBE_JS}
+        onMessage={handleMessage}
       />
       {isLoading && (
         <View style={[styles.loadingOverlay, { paddingTop: insets.top }]}>
