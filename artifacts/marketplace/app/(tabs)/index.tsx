@@ -20,62 +20,143 @@ const ANDROID_USER_AGENT =
   "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36";
 
 
-// Hides Facebook's global nav bar (notification icon row).
+// Hides Facebook chrome around the Marketplace content for a distraction-free
+// experience. Three layers:
 //
-// DOM structure confirmed via probe on real device:
-//   div[role="tablist"].m.vertically-snappable  (height 94px)
-//     ├─ [child 0..N-1]  ← Facebook icon/badge nav row  → HIDE THESE
-//     └─ [last child]    ← "Marketplace" header row      → KEEP THIS
+// 1) hideNavChildren() — hides the Facebook icon-nav row inside the tablist
+//    (confirmed from Task #8 probe: div[role="tablist"].m contains both the
+//    nav row and the "Marketplace" header as children; we hide non-Marketplace
+//    children only).
 //
-// The tablist children that DO NOT contain "Marketplace" text are the icon
-// nav row. We hide those children (not the tablist itself) so the Marketplace
-// header stays visible.
+// 2) hideOverlays() — hides any position:fixed / position:sticky element that
+//    isn't part of the Marketplace UI. Facebook's "Install the app", "Open in
+//    app", "Continue in app" interstitials and bottom-nav bar are all rendered
+//    as fixed/sticky overlays. The KEEP_TEXTS allowlist preserves any overlay
+//    that's part of Marketplace itself (search, filters, message composer).
+//
+// 3) hideChromeByText() — hides containers whose text matches known Facebook
+//    chrome strings (install/login nags, "See more on Facebook", etc.) but
+//    only when the container is small (≤6 children) so we never hit a feed
+//    item or section that incidentally contains the keyword.
 //
 // Re-entrancy guard (_busy) prevents the MutationObserver from looping when
 // our own style/display changes trigger further mutations.
 const HIDE_NAV_JS = `
 (function() {
   var _busy = false;
+  var _scheduled = false;
 
+  // Texts (lowercase) that signal Marketplace UI we MUST keep. Used as a
+  // safety net so that any element containing one of these tokens is left
+  // alone even if other heuristics would hide it.
+  var KEEP_RX = /marketplace|inbox|categor|vehicle|deliver|search|message|send|save|share|filter|sort|location|price|condition|listing|buy ?now|negotiat|seller|composer|reply|attach|photo|description|details/;
+
+  // Texts (lowercase) that are strong signals of Facebook chrome to remove
+  // (install nags, "open in app" interstitials, login walls).
+  var KILL_RX = /install (the )?(facebook )?app|open in (the )?app|continue in (the )?app|try the facebook app|get the facebook app|see more on facebook|use the facebook app|create new account|log in to facebook|sign up for facebook|join facebook|download (the )?app/;
+
+  function lc(el) { return (el.textContent || '').replace(/\\s+/g, ' ').toLowerCase(); }
+
+  // Layer 1: Hide non-Marketplace children of the top tablist.
+  // (Confirmed by Task #8 probe: tablist contains nav row + Marketplace header.)
   function hideNavChildren() {
-    // Narrow to div[role="tablist"].m — confirmed class from probe; avoids
-    // matching any other tablist that might appear elsewhere on the page.
     var tl = document.querySelector('div[role="tablist"].m');
     if (!tl) return;
-
-    // Safety: only act when the tablist is at the very top of the viewport.
-    // If Facebook ever moves it, this guard prevents hiding wrong content.
     var tlRect = tl.getBoundingClientRect();
     if (tlRect.top > 60) return;
-
     for (var i = 0; i < tl.children.length; i++) {
       var child = tl.children[i];
-      if (child.style.display === 'none') continue; // already hidden
-
-      // Primary keep-rule: child contains "Marketplace" text (English).
-      var txt = (child.textContent || '').replace(/\\s+/g, ' ');
-      if (txt.indexOf('Marketplace') !== -1) continue;
-
-      // Structural keep-rule (locale fallback): child's top edge is more than
-      // 50px below the tablist top — that matches the Marketplace header row
-      // confirmed at ~50px offset regardless of locale.
+      if (child.style.display === 'none') continue;
+      var txt = lc(child);
+      if (txt.indexOf('marketplace') !== -1) continue;
       var cRect = child.getBoundingClientRect();
       if (cRect.top - tlRect.top > 50) continue;
-
       child.style.setProperty('display', 'none', 'important');
     }
   }
 
-  function applyAll() {
-    if (_busy) return;
-    _busy = true;
-    try { hideNavChildren(); }
-    finally { _busy = false; }
+  // Layer 2: Hide fixed/sticky elements anchored to the BOTTOM of the
+  // viewport (Facebook bottom nav, install banners, "open in app" bars).
+  // Narrow to edge-anchored to avoid hiding Marketplace's own sticky filter
+  // bar (which sits at the top of the scroller, not the viewport edge).
+  function hideEdgeOverlays() {
+    var vh = window.innerHeight;
+    var all = document.body ? document.body.querySelectorAll('*') : [];
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (el.style.display === 'none') continue;
+      var cs = window.getComputedStyle(el);
+      if (cs.position !== 'fixed') continue; // sticky left alone — used by MP
+      var r = el.getBoundingClientRect();
+      if (r.width < 50 || r.height < 20) continue;
+      // Only target overlays anchored to the bottom of the viewport (within
+      // 8px) — that's where FB chrome lives. Marketplace modals / dialogs
+      // either fill the screen or float, neither of which qualifies.
+      var atBottom = Math.abs((r.top + r.height) - vh) <= 8;
+      if (!atBottom) continue;
+      var txt = lc(el).slice(0, 400);
+      if (KEEP_RX.test(txt)) continue;
+      el.style.setProperty('display', 'none', 'important');
+    }
   }
 
-  applyAll();
+  // Layer 3: Hide small containers whose text matches a kill pattern (install
+  // nags, login walls). Limited walk-up (depth ≤2) so we don't climb into a
+  // larger section that incidentally contains Marketplace content.
+  function hideChromeByText() {
+    var all = document.body ? document.body.querySelectorAll('div, section, aside') : [];
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (el.style.display === 'none') continue;
+      if (el.children.length > 6) continue;
+      var txt = lc(el);
+      if (txt.length > 300) continue;
+      if (!KILL_RX.test(txt)) continue;
+      if (KEEP_RX.test(txt)) continue;
+      var r = el.getBoundingClientRect();
+      if (r.width < 50 || r.height < 20) continue;
+      // Walk up at most 2 levels, only while parent stays small AND its text
+      // still matches kill pattern AND no Marketplace text appears.
+      var target = el;
+      var p = el.parentElement;
+      var depth = 0;
+      while (p && p !== document.body && depth < 2 && p.children.length <= 4) {
+        var ptxt = lc(p);
+        if (ptxt.length > 300) break;
+        if (!KILL_RX.test(ptxt)) break;
+        if (KEEP_RX.test(ptxt)) break;
+        target = p;
+        p = p.parentElement;
+        depth++;
+      }
+      target.style.setProperty('display', 'none', 'important');
+    }
+  }
 
-  var observer = new MutationObserver(function() { applyAll(); });
+  function runAll() {
+    if (_busy) return;
+    _busy = true;
+    try {
+      hideNavChildren();
+      hideEdgeOverlays();
+      hideChromeByText();
+    } finally { _busy = false; }
+  }
+
+  // Debounce: coalesce mutation bursts into a single rAF tick to avoid
+  // running the full-document scans on every DOM change.
+  function scheduleRun() {
+    if (_scheduled) return;
+    _scheduled = true;
+    var ric = window.requestAnimationFrame || function(cb) { return setTimeout(cb, 16); };
+    ric(function() {
+      _scheduled = false;
+      runAll();
+    });
+  }
+
+  runAll();
+  var observer = new MutationObserver(scheduleRun);
   observer.observe(document.documentElement, { childList: true, subtree: true });
 })();
 true;
