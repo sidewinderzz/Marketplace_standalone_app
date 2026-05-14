@@ -14,10 +14,16 @@
       "backgroundColor": "#1877F2"
     },
     "ios": {
-      "supportsTablet": false
+      "supportsTablet": false,
+      "bundleIdentifier": "com.personal.marketplace"
     },
     "android": {
-      "softwareKeyboardLayoutMode": "pan"
+      "package": "com.personal.marketplace",
+      "softwareKeyboardLayoutMode": "pan",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/icon.png",
+        "backgroundColor": "#1877F2"
+      }
     },
     "web": {
       "favicon": "./assets/images/icon.png"

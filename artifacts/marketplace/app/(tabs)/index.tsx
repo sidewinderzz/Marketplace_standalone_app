@@ -2,6 +2,7 @@ import React, { useRef, useState, useCallback } from "react";
 import {
   ActivityIndicator,
   BackHandler,
+  Linking,
   Platform,
   StyleSheet,
   Text,
@@ -9,7 +10,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { WebView, WebViewNavigation } from "react-native-webview";
+import { WebView, WebViewNavigation, ShouldStartLoadRequest } from "react-native-webview";
 import { useFocusEffect } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 
@@ -17,6 +18,29 @@ const MARKETPLACE_URL = "https://www.facebook.com/marketplace";
 
 const ANDROID_USER_AGENT =
   "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36";
+
+const ALLOWED_HOSTS = [
+  "facebook.com",
+  "www.facebook.com",
+  "m.facebook.com",
+  "web.facebook.com",
+  "connect.facebook.net",
+  "fbcdn.net",
+  "fbsbx.com",
+  "instagram.com",
+  "www.instagram.com",
+];
+
+function isAllowedHost(url: string): boolean {
+  try {
+    const { hostname } = new URL(url);
+    return ALLOWED_HOSTS.some(
+      (allowed) => hostname === allowed || hostname.endsWith("." + allowed)
+    );
+  } catch {
+    return true;
+  }
+}
 
 export default function MarketplaceScreen() {
   const webViewRef = useRef<WebView>(null);
@@ -45,6 +69,14 @@ export default function MarketplaceScreen() {
 
   const handleNavigationStateChange = (navState: WebViewNavigation) => {
     setCanGoBack(navState.canGoBack);
+  };
+
+  const handleShouldStartLoadWithRequest = (request: ShouldStartLoadRequest): boolean => {
+    const { url } = request;
+    if (!url || url === "about:blank") return true;
+    if (isAllowedHost(url)) return true;
+    Linking.openURL(url).catch(() => {});
+    return false;
   };
 
   const handleReload = () => {
@@ -76,6 +108,7 @@ export default function MarketplaceScreen() {
         style={styles.webview}
         userAgent={Platform.OS === "android" ? ANDROID_USER_AGENT : undefined}
         onNavigationStateChange={handleNavigationStateChange}
+        onShouldStartLoadWithRequest={handleShouldStartLoadWithRequest}
         onLoadStart={() => {
           setIsLoading(true);
           setHasError(false);
