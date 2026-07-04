@@ -47,3 +47,20 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+
+# Secrets / environment
+.env
+.env.*
+!.env.example
+
+# Expo / EAS
+.expo/
+.expo-shared/
+dist/
+web-build/
+
+# Android build outputs
+*.apk
+*.aab
+*.keystore
+*.jks
